@@ -28,7 +28,7 @@ Large (split controller):
     └── effects.tsx            # side effects
 ```
 
-- One component per folder.
+- One component per folder. The exception is a bottom sheet: its wrapper and its `*Content` component share the view file, and `*Content` is the one that calls the controller.
 - Split the controller when it passes roughly 80–100 lines or mixes many effects with many handlers. Below that, keep it in one file.
 - A split controller always has all three files, even if one is nearly empty.
 
