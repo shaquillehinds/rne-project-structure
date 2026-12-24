@@ -59,14 +59,52 @@ mkdir -p docs
 cp /tmp/rne-project-structure/docs/*.md docs/
 ```
 
-### 2. Install the dependencies the rules assume
+### 2. Install the packages
 
-- `expo-router` for routing
-- `zustand` for in-memory state
-- `axios` for transports, with `openapi-typescript` (dev) to generate API types
-- [`@shaquillehinds/react-native-essentials`](https://www.npmjs.com/package/@shaquillehinds/react-native-essentials) for layouts, typography, sizing, storage accessors and render isolate hooks
+These commands assume an Expo app that already uses `expo-router` (the default `create-expo-app` template does).
 
-`react-native-essentials` has its own peer dependencies (including `react-native-mmkv` and `react-native-reanimated`), so check its npm page when installing.
+```sh
+npx expo install @shaquillehinds/react-native-essentials @shaquillehinds/react-native-bottom-sheet \
+  @shaquillehinds/react-native-svg-icons zustand axios expo-crypto \
+  react-native-mmkv react-native-nitro-modules react-native-reanimated react-native-worklets \
+  react-native-gesture-handler react-native-safe-area-context react-native-svg
+```
+
+`expo install` picks the versions that match your Expo SDK.
+
+| Package | Why it's needed |
+|---|---|
+| [`@shaquillehinds/react-native-essentials`](https://www.npmjs.com/package/@shaquillehinds/react-native-essentials) | Layouts, typography, sizing, storage accessors and render isolate hooks |
+| [`@shaquillehinds/react-native-bottom-sheet`](https://www.npmjs.com/package/@shaquillehinds/react-native-bottom-sheet) | Every modal |
+| [`@shaquillehinds/react-native-svg-icons`](https://www.npmjs.com/package/@shaquillehinds/react-native-svg-icons) | Every icon |
+| `zustand` | In-memory stores in `store/state/` |
+| `axios` | HTTP clients in `transports/` |
+| `expo-crypto` | Entity ids in store actions (`Crypto.randomUUID()`) |
+| `react-native-mmkv`, `react-native-nitro-modules` | Storage behind `store/local/` |
+| `react-native-reanimated`, `react-native-worklets`, `react-native-gesture-handler`, `react-native-safe-area-context`, `react-native-svg` | Required by `react-native-essentials` |
+
+`react-native-mmkv` includes native code that isn't in Expo Go, so run the app as a development build (`npx expo run:ios` or `npx expo run:android`).
+
+To generate API types from an OpenAPI spec, run `openapi-typescript` through `npx`:
+
+```sh
+npx openapi-typescript@7 transports/base/schemas/<api>.json -o transports/base/schemas/<api>.types.ts
+```
+
+It isn't in the install command because version 7 requires TypeScript 5, so installing it fails in new Expo apps that use TypeScript 6.
+
+The rules require every commit to pass a type check and lint, so make sure `package.json` has both scripts:
+
+```json
+{
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "expo lint"
+  }
+}
+```
+
+For in-app notifications and dropdowns, see [Optional packages](#optional-packages).
 
 ### 3. Add the path aliases
 
@@ -97,13 +135,14 @@ Claude Code loads any file imported with `@path`. Put this in the `CLAUDE.md` at
 
 ```md
 @node_modules/@shaquillehinds/react-native-essentials/rules/AGENT_RULES.md
+@node_modules/@shaquillehinds/react-native-bottom-sheet/rules/AGENT_RULES.md
+@node_modules/@shaquillehinds/react-native-svg-icons/rules/AGENT_RULES.md
 @docs/rne-project-structure.rules.md
 @docs/render-isolate.rules.md
 @docs/component-structure.rules.md
 
 Project-specific:
 
-- Every commit passes `npm run typecheck` (tsc --noEmit) and `npm run lint` (expo lint).
 - Add the rules that only apply to this app here.
 ```
 
@@ -111,18 +150,19 @@ Keep the shared rule files unmodified and put anything specific to one app under
 
 For agents that don't support `@` imports, point to the files from whatever they read (`AGENTS.md`, `.cursor/rules/`, …) or paste the contents in.
 
-## Companion packages
+## Optional packages
 
-These packages ship their own agent rules at `rules/AGENT_RULES.md`. If your app uses one, import its rules in `CLAUDE.md` too:
-
-```md
-@node_modules/@shaquillehinds/<package>/rules/AGENT_RULES.md
+```sh
+npx expo install @shaquillehinds/react-native-in-app-notification @shaquillehinds/react-native-dropdown-selector
 ```
 
 | Package | Use it for |
 |---|---|
-| [`react-native-essentials`](https://www.npmjs.com/package/@shaquillehinds/react-native-essentials) | Layouts, typography, sizing, storage, render isolates (required by these rules) |
-| [`react-native-bottom-sheet`](https://www.npmjs.com/package/@shaquillehinds/react-native-bottom-sheet) | Bottom sheets and modals |
-| [`react-native-svg-icons`](https://www.npmjs.com/package/@shaquillehinds/react-native-svg-icons) | SVG icons |
-| [`react-native-in-app-notification`](https://www.npmjs.com/package/@shaquillehinds/react-native-in-app-notification) | In-app notifications |
-| [`react-native-dropdown-selector`](https://www.npmjs.com/package/@shaquillehinds/react-native-dropdown-selector) | Dropdown selectors |
+| [`@shaquillehinds/react-native-in-app-notification`](https://www.npmjs.com/package/@shaquillehinds/react-native-in-app-notification) | In-app notifications |
+| [`@shaquillehinds/react-native-dropdown-selector`](https://www.npmjs.com/package/@shaquillehinds/react-native-dropdown-selector) | Dropdown selectors |
+
+Both ship their own agent rules. If your app uses one, import its rules in `CLAUDE.md` too:
+
+```md
+@node_modules/@shaquillehinds/<package>/rules/AGENT_RULES.md
+```

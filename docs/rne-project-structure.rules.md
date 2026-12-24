@@ -14,10 +14,13 @@ If `@shaquillehinds/react-native-essentials` is installed, also read its bundled
 4. **Logic lives in controllers, not in screen or component render bodies.** A `.screen.tsx` file is JSX plus a single `controller()` call.
 5. **Zustand stores live in `store/state/<domain>/` and are split into `index.ts`, `<domain>.state.ts`, `<domain>.model.ts`, `<domain>.default.ts`.**
 6. **Persistence lives in `store/local/` and uses `createStorageAccessors` / `createStorageAccessorsDynamic` from `@shaquillehinds/react-native-essentials`.** Never import `@react-native-async-storage/async-storage` or `react-native-mmkv` directly.
-7. **HTTP lives in `transports/` as class-based clients extending `HttpClient`, one class per API resource, one file per HTTP method.**
+7. **HTTP lives in `transports/` as class-based clients extending `HttpClient`, one class per API resource, one file per HTTP method.** Transports are only called from store actions or multiStateFunctions.
 8. **Components are grouped by kind (`buttons/`, `modals/`, `flatlists/`, …) with a `<Name>.<kind>.tsx` suffix.**
 9. **Always use the path aliases** (`@screens/*`, `@components/*`, `@store/*`, `@transports/*`, `@hooks/*`, `@utils/*`, `@styles/*`, `@assets/*`, `@configuration`). Never use deep relative imports like `../../../../`. (Inside `transports/`, relative imports to `base/` are the existing convention and acceptable.)
 10. **File naming is `camelCase.kind.ts` for non-component files and `PascalCase.kind.tsx` for React components.** Examples: `home.screen.controller.tsx`, `home.screen.styles.ts`, `Home.screen.tsx`, `Primary.button.tsx`, `journal.storage.ts`, `entry.model.ts`.
+11. **Icons come from `@shaquillehinds/react-native-svg-icons`.** Use it whenever you add an SVG icon, and replace existing SVG icon imports that don't use it.
+12. **Modals are built with `@shaquillehinds/react-native-bottom-sheet`.** Use it whenever you build a modal, and replace existing modals that aren't built with it.
+13. **Every commit passes `npm run typecheck` (`tsc --noEmit`) and `npm run lint` (`expo lint`).**
 
 ---
 
@@ -283,6 +286,8 @@ export type JournalState = {
 **`index.ts`** — the store:
 
 ```ts
+import * as Crypto from 'expo-crypto';
+
 const useJournal = create<JournalState>(
   (set, get): JournalState => ({
     journal: defaultJournal,
@@ -290,7 +295,7 @@ const useJournal = create<JournalState>(
 
     /** Top Level Operations **/
     new: async (input, ownerId) => {
-      const journal: JournalModel = { id: v4(), ...input, owner: ownerId, createdAt: new Date(), updatedAt: new Date() };
+      const journal: JournalModel = { id: Crypto.randomUUID(), ...input, owner: ownerId, createdAt: new Date(), updatedAt: new Date() };
       journalStorage.store(`${ownerId}-${journal.id}`, journal);        // persist first
       set(state => ({ ...state, journal, journals: { [journal.id]: journal, ...state.journals } }));
       return journal;
@@ -516,7 +521,7 @@ export namespace IdentityRequestsReturn { export type GetIdentity = GetIdentityR
 2. If it's a new resource path, create `REST/<api>/<resource>/` with `index.ts` + `requests/`, and register it in `REST/<api>/index.ts`.
 3. Add `requests/<method>.ts` with the function and its four types.
 4. Register the function and types in `requests/index.ts`, then add the method to the client class.
-5. Call it from a store action or controller via `transports.<api>.<resource>.<method>(...)`. Transports are never called from `app/` or from `.screen.tsx` files.
+5. Call it from a store action or a multiStateFunction via `transports.<api>.<resource>.<method>(...)`. Transports are never called from anywhere else: not from `app/`, screens, components, or controllers. A controller that needs data calls the store action.
 
 ---
 
@@ -538,7 +543,7 @@ components/
   animations/    library/ <name>.animation.ts, Animation.types.ts
   providers/     App.providers.tsx        the single provider tree mounted in app/_layout.tsx
   wrapped/       thin wrappers around third-party components (ImageWithLoader, PressableImage)
-  svgs/          icons: filled/, outline/, illustration/ — one component per icon, props { size?, color? }
+  svgs/          custom artwork react-native-svg-icons doesn't have (e.g. illustration/) — one component each, props { size?, color? }
   __tests__/
 ```
 
@@ -549,9 +554,10 @@ Rules:
 - Folder `index.ts` re-exports the default: `import X from './X.modal'; export default X;`.
 - Category `index.ts` files (`buttons/index.ts`, `typography/index.tsx`, `modals/index.ts`) export the widely-used members as named exports so screens can `import { PrimaryButton } from '@components/buttons'`. Less common ones are imported by full path.
 - Flatlists receive data and callbacks via props; they never read stores. RenderItems receive one item plus callbacks; they may add haptics or local memoization but no store access.
+- Modals are built with `@shaquillehinds/react-native-bottom-sheet`, following its `rules/AGENT_RULES.md`. When you touch a modal that isn't, replace it.
 - Modals that are global (shown from many screens) are mounted once in the relevant `_layout.tsx` and toggled via a store flag (`showXOptionsModal` / `setShowXOptionsModal`). Modals local to one screen are mounted in that screen and toggled via controller state (`show` / `setShow`).
 - Typography and button components are thin wrappers over the essentials package (`BaseText`, `BaseButton`) that inject theme colors. Add new variants there rather than styling raw primitives in screens.
-- SVG icon components accept `{ size?: number; color?: string }`, apply `normalize(size || 24)`, and live in the sub-folder matching their style.
+- Icons use `SvgIcon` from `@shaquillehinds/react-native-svg-icons`, following its `rules/AGENT_RULES.md`. When you touch an SVG icon that doesn't, replace it. Only artwork the package doesn't have gets a component in `svgs/`; it accepts `{ size?: number; color?: string }`, applies `normalize(size || 24)`, and lives in the sub-folder matching its style.
 - Components import from `@store/state/<domain>/<domain>.model` for entity types, never from `store/local`.
 - **Component styles:** a simple single-file component keeps its `StyleSheet.create` at the bottom of the file. A folder component puts it in `<name>.styles.ts`, default-exported, next to the view. Shared fragments go in `styles/`.
 
@@ -561,7 +567,7 @@ Rules:
 
 - **TypeScript strict.** Type props with `type XProps = { … }` (or `interface` when extending a package props type). Use `PropsWithChildren<>` where children are accepted.
 - **Global ambient types** (entity aliases, theme tokens, utility generics) live in `@types/*.d.ts` and are used without import. Domain models still live in `store/state/<domain>/<domain>.model.ts`; a `.d.ts` may alias them for convenience.
-- **Data flow:** `transports` / `store/local` → `store/state` → controller → screen/component JSX. Never skip a layer upward (a screen file calling a transport, a component reading MMKV).
+- **Data flow:** `transports` / `store/local` → `store/state` → controller → screen/component JSX. Never skip a layer upward (a screen or controller calling a transport, a component reading MMKV).
 - **Navigation:** `useRouter()` from expo-router in controllers; `router.push('/segment/[id]')` with real values interpolated. Route params are read with `useLocalSearchParams` in the controller's state.
 - **Side-effect UI** (notifications, confirmations, haptics) is triggered from controllers/callbacks, not from JSX inline handlers.
 - **Encryption / parsing / validation** helpers are pure functions in `utils/` and are called from store actions or controllers.
