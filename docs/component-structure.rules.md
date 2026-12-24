@@ -35,8 +35,9 @@ Large (split controller):
 ## Naming
 
 - View file: PascalCase (`Entry.tsx`). Styles and controller: camelCase (`entry.styles.ts`, `entry.controller.ts` or `entry.controller/`).
-- Single-file controller function: `<name>Controller` (camelCase).
-- Split controller functions: `<Name>Controller`, `<Name>State`, `<Name>Callbacks`, `<Name>Effects`. Be consistent within one component.
+- Single-file controller function: `use<Name>Controller`.
+- Split controller functions: `use<Name>Controller`, `use<Name>State`, `use<Name>Callbacks`, `use<Name>Effects`.
+- The `use` prefix is required, because these functions are hooks. Without it, React Compiler caches the call after the first render, so the component stops updating and nothing is logged. File names don't take the prefix.
 - In a split controller, `state.tsx` and `callbacks.tsx` each export a type alias derived from their return value: `<Name>StateReturn`, `<Name>CallbacksReturn`. These are the only types passed between controller files. Never hand-write them.
 
 ## `index.tsx`
@@ -47,7 +48,8 @@ Imports the view and re-exports it as default. Nothing else.
 
 The view is a pure function of what its controller returns.
 
-- First line of the body calls the controller: `const controller = <name>Controller();` (single file) or `const { state, callbacks } = <Name>Controller();` (split). This is the only hook call in the view.
+- First line of the body calls the controller: `const controller = use<Name>Controller();` (single file) or `const { state, callbacks } = use<Name>Controller();` (split). This is the only hook call in the view.
+- If the controller returns a ref, destructure it on the next line and pass the variable: `const { inputRef } = state;`, then `ref={inputRef}`. This is the only other statement allowed before the returns. Writing `ref={state.inputRef}` makes `react-hooks/refs` report every other `state.x` in the view.
 - No other hooks, no store access, no routing, no business logic.
 - JSX conditions may only read controller state. Props may only reference values, setters, and handlers returned by the controller, or `styles`.
 - Alternate render modes (loading, locked, sub-view) are early returns before the main return, in order of precedence.
@@ -64,7 +66,7 @@ The view is a pure function of what its controller returns.
 The default for any component whose controller stays under roughly 80–100 lines.
 
 ```ts
-export default function <name>Controller() {
+export default function use<Name>Controller() {
   const [show, setShow] = useState(false);
   const items = use<Domain>(state => state.items);
 
@@ -86,10 +88,10 @@ export default function <name>Controller() {
 ### `index.tsx`
 
 ```ts
-export default function <Name>Controller() {
-  const state = <Name>State();
-  const callbacks = <Name>Callbacks(state);
-  <Name>Effects(state, callbacks);
+export default function use<Name>Controller() {
+  const state = use<Name>State();
+  const callbacks = use<Name>Callbacks(state);
+  use<Name>Effects(state, callbacks);
   return { state, callbacks };
 }
 ```
@@ -117,21 +119,23 @@ Rules:
 - No `useEffect`.
 - No handler functions.
 - Return a flat object — no nesting, no spreading.
-- Export `type <Name>StateReturn = ReturnType<typeof <Name>State>`.
+- End ref names in `Ref` (`inputRef`, `saveTimerRef`). The lint rules use the name to recognise a ref.
+- Export `type <Name>StateReturn = ReturnType<typeof use<Name>State>`.
 
 ### `callbacks.tsx`
 
-- Signature: `export default function <Name>Callbacks(state: <Name>StateReturn)`.
+- Signature: `export default function use<Name>Callbacks(state: <Name>StateReturn)`.
 - Handlers read from `state` and mutate only through `state` setters or store actions.
+- To write a ref, destructure it first: `const { saveTimerRef } = state;`, then `saveTimerRef.current = …`. Set a Reanimated shared value with `state.offset.set(y)`. `react-hooks/immutability` rejects `state.saveTimerRef.current = …` and `state.offset.value = …`, because `state` is a hook argument. The same applies in `effects.tsx`.
 - The only hook permitted is `useCallback`. Use it when a handler is passed to a child as a prop or appears in an effect dependency array; plain functions are fine for handlers only invoked locally.
 - Callbacks may call other callbacks in the same file.
 - Guard clauses first, then act.
 - User-facing feedback (notifications, haptics, alerts) is triggered here, not in effects or the view.
-- Returns an object of handlers. Export `type <Name>CallbacksReturn = ReturnType<typeof <Name>Callbacks>`.
+- Returns an object of handlers. Export `type <Name>CallbacksReturn = ReturnType<typeof use<Name>Callbacks>`.
 
 ### `effects.tsx`
 
-- Signature: `export default function <Name>Effects(state: <Name>StateReturn, callbacks: <Name>CallbacksReturn)`.
+- Signature: `export default function use<Name>Effects(state: <Name>StateReturn, callbacks: <Name>CallbacksReturn)`.
 - Only `useEffect` calls. No state, no return value.
 - One concern per `useEffect`.
 - Async work is wrapped in an immediately invoked async function inside the effect.
@@ -157,6 +161,7 @@ If a piece of code doesn't fit one row, split it until each part does.
 
 ## Reject
 
+- A controller function without the `use` prefix.
 - A view that calls any hook other than its controller.
 - A split controller's `index.tsx` with anything beyond the three composition calls.
 - Handler logic defined inline inside `useEffect`.

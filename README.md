@@ -12,6 +12,8 @@ The rules are generic. Example names such as `journal` and `entry` are placehold
 | [`component-structure.rules.md`](docs/component-structure.rules.md) | How a stateful component is built: a view, a styles file, and a controller that starts as one file and splits into `state` → `callbacks` → `effects` once it grows. |
 | [`render-isolate.rules.md`](docs/render-isolate.rules.md) | How to stop unnecessary re-renders by moving state into small child components: side-effect, controller and observable isolates. |
 
+[`templates/transports/base/`](templates/transports/base) holds the source files that the transport rules build on.
+
 ## The structure at a glance
 
 ```
@@ -42,24 +44,39 @@ app/platform/index.tsx              renders <HomeScreen /> and nothing else
 
 screens/platform/index/
   index.ts                          re-exports the screen
-  Home.screen.tsx                   JSX plus one controller() call
+  Home.screen.tsx                   JSX plus one useHomeController() call
   home.screen.controller.tsx        hooks, state, callbacks, store access
   home.screen.styles.ts             StyleSheet for this screen only
 ```
 
 ## Using the rules in a project
 
-### 1. Copy the rule files
+### 1. Replace the template's starter code (new apps only)
+
+These rules keep routes in `app/` at the project root. The default `create-expo-app` template keeps them in `src/app/`, along with demo components and hooks. In a **new** app, delete that code and create the root folder:
+
+```sh
+rm -rf src scripts
+npm pkg delete scripts.reset-project
+mkdir app
+```
+
+`scripts/` only holds the template's `reset-project` script. The app needs an `app/_layout.tsx` and an `app/index.tsx` before it runs again.
+
+### 2. Copy the rules and transport files
 
 From the root of your app:
 
 ```sh
 git clone --depth 1 https://github.com/shaquillehinds/rne-project-structure.git /tmp/rne-project-structure
-mkdir -p docs
+mkdir -p docs transports
 cp /tmp/rne-project-structure/docs/*.md docs/
+cp -Rn /tmp/rne-project-structure/templates/transports/base transports/
 ```
 
-### 2. Install the packages
+[`templates/transports/base/`](templates/transports/base) holds the `HttpClient` class, the default interceptors and the request types that every transport builds on. `-n` keeps `cp` from overwriting files your app already has.
+
+### 3. Install the packages
 
 These commands assume an Expo app that already uses `expo-router` (the default `create-expo-app` template does).
 
@@ -99,16 +116,26 @@ The rules require every commit to pass a type check and lint, so make sure `pack
 {
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "expo lint"
+    "lint": "expo lint ."
   }
 }
 ```
 
+Keep the `.` in `expo lint .`. Without it, `expo lint` only checks `src/`, `app/` and `components/`, so errors in `screens/`, `store/` and `transports/` pass unnoticed.
+
+The first `npm run lint` installs ESLint and creates `eslint.config.js`. Then make it ignore generated folders:
+
+```js
+{
+  ignores: ['dist/*', 'ios/*', 'android/*', '.expo/*'],
+},
+```
+
 For in-app notifications and dropdowns, see [Optional packages](#optional-packages).
 
-### 3. Add the path aliases
+### 4. Add the path aliases
 
-In `tsconfig.json`:
+In `tsconfig.json`, replace the template's `@/*` and `@/assets/*` aliases with these:
 
 ```json
 {
@@ -129,7 +156,7 @@ In `tsconfig.json`:
 }
 ```
 
-### 4. Reference the rules from `CLAUDE.md`
+### 5. Reference the rules from `CLAUDE.md`
 
 Claude Code loads any file imported with `@path`. Put this in the `CLAUDE.md` at the root of your app:
 
@@ -141,14 +168,39 @@ Claude Code loads any file imported with `@path`. Put this in the `CLAUDE.md` at
 @docs/render-isolate.rules.md
 @docs/component-structure.rules.md
 
+These rules win over `AGENTS.md` wherever the two disagree:
+
+- Routes live in `app/` at the project root, not in `src/app/`.
+- Lint with `npm run lint`, which covers the whole project.
+
 Project-specific:
 
 - Add the rules that only apply to this app here.
 ```
 
+The precedence lines are there because the Expo template ships an `AGENTS.md` that tells agents routes live in `src/app/`.
+
 Keep the shared rule files unmodified and put anything specific to one app under "Project-specific".
 
 For agents that don't support `@` imports, point to the files from whatever they read (`AGENTS.md`, `.cursor/rules/`, …) or paste the contents in.
+
+## Apps that use the old controller names
+
+Earlier versions of these rules named controllers `homeController` or `EntryScreenController`. They are now `useHomeController` and `useEntryController`, and the split parts are `useEntryState`, `useEntryCallbacks` and `useEntryEffects`.
+
+The old names break when React Compiler is on, which is the default in new Expo apps. The compiler only treats `use*` functions as hooks, so it caches the result of `homeController()` after the first render. State updates then never reach the screen, and no error is logged.
+
+Until every controller in an app is renamed, keep the compiler off in `app.json`:
+
+```json
+{
+  "expo": {
+    "experiments": {
+      "reactCompiler": false
+    }
+  }
+}
+```
 
 ## Optional packages
 

@@ -11,7 +11,7 @@ If `@shaquillehinds/react-native-essentials` is installed, also read its bundled
 1. **`app/` contains routes only. `screens/` contains screens.** A route file renders exactly one screen component and nothing else.
 2. **`app/` and `screens/` mirror each other one-to-one.** Every route in `app/` has a matching folder at the same path in `screens/`.
 3. **Every screen is a folder, never a bare file.** A screen folder contains at minimum `index.ts` and `<Name>.screen.tsx`.
-4. **Logic lives in controllers, not in screen or component render bodies.** A `.screen.tsx` file is JSX plus a single `controller()` call.
+4. **Logic lives in controllers, not in screen or component render bodies.** A `.screen.tsx` file is JSX plus a single `use<Name>Controller()` call.
 5. **Zustand stores live in `store/state/<domain>/` and are split into `index.ts`, `<domain>.state.ts`, `<domain>.model.ts`, `<domain>.default.ts`.**
 6. **Persistence lives in `store/local/` and uses `createStorageAccessors` / `createStorageAccessorsDynamic` from `@shaquillehinds/react-native-essentials`.** Never import `@react-native-async-storage/async-storage` or `react-native-mmkv` directly.
 7. **HTTP lives in `transports/` as class-based clients extending `HttpClient`, one class per API resource, one file per HTTP method.** Transports are only called from store actions or multiStateFunctions.
@@ -20,7 +20,7 @@ If `@shaquillehinds/react-native-essentials` is installed, also read its bundled
 10. **File naming is `camelCase.kind.ts` for non-component files and `PascalCase.kind.tsx` for React components.** Examples: `home.screen.controller.tsx`, `home.screen.styles.ts`, `Home.screen.tsx`, `Primary.button.tsx`, `journal.storage.ts`, `entry.model.ts`.
 11. **Icons come from `@shaquillehinds/react-native-svg-icons`.** Use it whenever you add an SVG icon, and replace existing SVG icon imports that don't use it.
 12. **Modals are built with `@shaquillehinds/react-native-bottom-sheet`.** Use it whenever you build a modal, and replace existing modals that aren't built with it.
-13. **Every commit passes `npm run typecheck` (`tsc --noEmit`) and `npm run lint` (`expo lint`).**
+13. **Every commit passes `npm run typecheck` (`tsc --noEmit`) and `npm run lint` (`expo lint .`).** Keep the `.`: without it, `expo lint` only checks `src/`, `app/` and `components/`, and skips `screens/`, `store/`, `transports/`, `hooks/` and `utils/`.
 
 ---
 
@@ -53,7 +53,7 @@ Path aliases are defined in `tsconfig.json` (`@store/*` → `./store/*`, etc.). 
 
 - **Route files** — one per screen, containing only a default export that renders the matching screen component.
 - **`_layout.tsx` files** — navigator declarations (`Stack`, `Tabs`) plus any layout-level chrome that wraps a whole route group (global modals for that group, lock overlays, loading overlays, auth gating).
-- **`+not-found.tsx`** — the catch-all.
+- **`+not-found.tsx`** — the catch-all. It renders a screen, so it follows the same rules as any other route file and has a matching `screens/+not-found/` folder.
 
 A route file must look like this and nothing more:
 
@@ -93,10 +93,11 @@ app/auth/onboarding.tsx                    → screens/auth/onboarding/
 app/platform/index.tsx                     → screens/platform/index/
 app/platform/journal/[jid]/index.tsx       → screens/platform/journal/[jid]/index/
 app/platform/journal/[jid]/[eid].tsx       → screens/platform/journal/[jid]/[eid]/
+app/+not-found.tsx                         → screens/+not-found/
 ```
 
 - Dynamic segments keep their bracket names (`[jid]`, `[eid]`) in `screens/` too.
-- `_layout.tsx` files have **no** counterpart in `screens/`.
+- `_layout.tsx` files have **no** counterpart in `screens/`. Neither do the other special files that don't render a screen (`+html.tsx`, `+native-intent.tsx`, `+api.ts` routes).
 - `app/` route groups `(group)` are mirrored as folders with the same name.
 
 ### 2.3 Anatomy of a screen folder
@@ -150,8 +151,9 @@ The route file imports from the folder (`@screens/platform/index`), never from t
 ### 2.5 `<Name>.screen.tsx`
 
 - Default-exports a function component named `<Name>Screen`.
-- First line of the body calls the controller: `const controller = homeController();` or `const { state, callbacks } = EntryScreenController();`.
+- First line of the body calls the controller: `const controller = useHomeController();` or `const { state, callbacks } = useEntryController();`.
 - The rest is JSX. Every value or handler in the JSX comes from `controller`, `state`, or `callbacks`.
+- **One exception, for refs:** if the controller returns a ref, destructure it on the second line (`const { inputRef } = state;`) and pass `ref={inputRef}`. Writing `ref={state.inputRef}` makes `react-hooks/refs` report every other `state.x` in the view.
 - Root element is `ScreenLayout` from the essentials package.
 - Imports its own `styles` from `./<name>.screen.styles`.
 - No `useState`, `useEffect`, store hooks, or business logic here. Early-return branches based on controller state (locked → `<LockedLayout />`, loading → `null`) are fine.
@@ -161,7 +163,7 @@ The route file imports from the folder (`@screens/platform/index`), never from t
 **Simple controller** (`<name>.screen.controller.tsx`):
 
 ```tsx
-export default function homeController() {
+export default function useHomeController() {
   const [show, setShow] = useState(false);
   const journals = useJournal(state => state.journals);      // store selectors
   const getJournal = useJournal(state => state.get);
@@ -176,7 +178,8 @@ export default function homeController() {
 }
 ```
 
-- Named `<name>Controller` (camelCase function, since it is a hook-like function, not a component). PascalCase (`EntryScreenController`) is also accepted for the split variant; be consistent within one screen.
+- Named `use<Name>Controller`, because it is a hook. The `use` prefix is required, not a style choice. React Compiler only treats `use*` functions as hooks: it caches the result of a call like `homeController()` or `HomeController()` after the first render, so the screen stops updating and nothing is logged. ESLint's `react-hooks/rules-of-hooks` also rejects hooks inside a camelCase function that doesn't start with `use`.
+- The file name has no `use`: `home.screen.controller.tsx` exports `useHomeController`.
 - Returns a flat object. The screen destructures or dot-accesses it.
 - Reads route params with `useLocalSearchParams<{ ... }>()` here, not in `app/`.
 - Selects store slices individually (`useX(state => state.y)`), never `const store = useX()` unless the whole store is needed.
@@ -185,28 +188,29 @@ export default function homeController() {
 
 ```tsx
 // index.tsx
-export default function EntryScreenController() {
-  const state = EntryScreenState();
-  const callbacks = EntryScreenCallbacks(state);
-  EntryScreenEffects(state, callbacks);
+export default function useEntryController() {
+  const state = useEntryState();
+  const callbacks = useEntryCallbacks(state);
+  useEntryEffects(state, callbacks);
   return { state, callbacks };
 }
 
 // state.tsx
-export default function EntryScreenState() { /* hooks, selectors, refs, memos */ return { ... }; }
-export type EntryScreenStateReturn = ReturnType<typeof EntryScreenState>;
+export default function useEntryState() { /* hooks, selectors, refs, memos */ return { ... }; }
+export type EntryStateReturn = ReturnType<typeof useEntryState>;
 
 // callbacks.tsx
-export default function EntryScreenCallbacks(state: EntryScreenStateReturn) { /* handlers */ return { ... }; }
-export type EntryScreenCallbacksReturn = ReturnType<typeof EntryScreenCallbacks>;
+export default function useEntryCallbacks(state: EntryStateReturn) { /* handlers */ return { ... }; }
+export type EntryCallbacksReturn = ReturnType<typeof useEntryCallbacks>;
 
 // effects.tsx
-export default function EntryScreenEffects(state: EntryScreenStateReturn, callbacks: EntryScreenCallbacksReturn) { /* useEffect only */ }
+export default function useEntryEffects(state: EntryStateReturn, callbacks: EntryCallbacksReturn) { /* useEffect only */ }
 ```
 
 - Use the split form when a controller passes roughly 80–100 lines or mixes many effects with many handlers.
 - Order is always state → callbacks → effects. Effects may use callbacks; callbacks may use state; state depends on nothing local.
 - Export the `ReturnType` types so downstream files type against the real shape.
+- `state` is a hook argument in `callbacks.tsx` and `effects.tsx`, and `react-hooks/immutability` rejects writing through it. End ref names in `Ref` and destructure before writing: `const { saveTimerRef } = state;`, then `saveTimerRef.current = …`. Set Reanimated shared values with `state.offset.set(y)`, not `state.offset.value = y`.
 
 ### 2.7 Styles
 
@@ -251,7 +255,7 @@ store/state/(multiStateFunctions)/
   <verb><Thing>.multiStateFunction.ts
 ```
 
-**`<domain>.model.ts`** — the entity shape only. May compose shared base types (e.g. `BaseFileModel = { id, owner, createdAt, updatedAt }`). No functions.
+**`<domain>.model.ts`** — the entity shape only. May compose shared base types (e.g. `BaseFileModel = { id: string; owner: string; createdAt: string; updatedAt: string }`). Dates are ISO strings, never `Date` (§3.2). No functions.
 
 **`<domain>.default.ts`** — a single exported constant holding the empty/initial entity. Used both as initial store value and as the reset value.
 
@@ -295,7 +299,8 @@ const useJournal = create<JournalState>(
 
     /** Top Level Operations **/
     new: async (input, ownerId) => {
-      const journal: JournalModel = { id: Crypto.randomUUID(), ...input, owner: ownerId, createdAt: new Date(), updatedAt: new Date() };
+      const now = new Date().toISOString();                              // dates are ISO strings, see §3.2
+      const journal: JournalModel = { id: Crypto.randomUUID(), ...input, owner: ownerId, createdAt: now, updatedAt: now };
       journalStorage.store(`${ownerId}-${journal.id}`, journal);        // persist first
       set(state => ({ ...state, journal, journals: { [journal.id]: journal, ...state.journals } }));
       return journal;
@@ -406,6 +411,7 @@ Rules:
 - Base keys are short kebab-case strings scoped by entity (`'journal'`, `'entry'`, `'recent-entries'`, `'identity-secret'`). Suffixes compose the owning id(s): `` `${ownerId}-${entityId}` ``. Never prefix with `@` or an app name; the shared instance already isolates the namespace.
 - Use `Dynamic` whenever there can be many instances of a shape. Use plain when there is exactly one.
 - Do not `JSON.stringify` / `JSON.parse` — the accessor handles serialization. Objects serialize; strings/numbers/booleans store natively.
+- **Dates are stored and typed as ISO strings.** Accessors serialize objects with JSON, so a `Date` comes back as a string while its type still says `Date`. Declare the field as `string`, set it with `new Date().toISOString()`, and build a `Date` only where you format or compare it.
 - Do not wrap accessor calls in `try/catch` for parse errors; `retrieve` already returns `undefined` on failure. Handle `undefined` at the call site (`?? []`, `?? null`).
 - Calls are synchronous. Do not `await` them. Store actions may still be `async` for other reasons, but don't add `async` solely for storage.
 - In components, prefer `accessor.use()` (or `useObject` / `useString` / …) for reactive reads instead of manually retrieving inside an effect.
@@ -438,6 +444,8 @@ transports/
           index.ts                 groups requests + Props/Return namespaces
           get.ts / post.ts / put.ts / patch.ts / del.ts   one file per HTTP method
 ```
+
+**`base/`** — `HttpClient.ts`, `interceptors.ts` and `transports.types.ts` are supplied. Copy them from [`templates/transports/base/`](https://github.com/shaquillehinds/rne-project-structure/tree/master/templates/transports/base) if the project doesn't have them, rather than writing your own.
 
 **`transports.ts`** is the single entry point:
 
@@ -484,9 +492,9 @@ Method names are `get`, `post`, `put`, `patch`, `del` (not `delete` — reserved
 
 ```ts
 export async function post(this: IdentityClient, requestProps: CreateIdentityProps) {
-  const { param, query, body } = requestProps;
+  const { query, body } = requestProps;                       // plus param when the URL needs it
   try {
-    const { data } = await this.instance.post<CreateIdentityReturn>(`/`, body, { params: query });
+    const { data } = await this.instance.post<Awaited<CreateIdentityReturn>>(`/`, body, { params: query });
     return data;
   } catch (error) {
     console.dir({ error, requestProps });
@@ -495,15 +503,16 @@ export async function post(this: IdentityClient, requestProps: CreateIdentityPro
 }
 
 type CreateIdentityBody = { name: string; password: string }; // define body
-type CreateIdentityParam = {};                                // define param
-type CreateIdentityQuery = {};                                // define query
+type CreateIdentityParam = Record<never, never>;              // define param (none here)
+type CreateIdentityQuery = Record<never, never>;              // define query (none here)
 
 export type CreateIdentityProps = TransportAxiosRequest<CreateIdentityBody, CreateIdentityParam, CreateIdentityQuery>;
 export type CreateIdentityReturn = Promise<{ name: string; createdAt: string }>; // define return
 ```
 
 - Functions are declared with an explicit `this: <Resource>Client` parameter.
-- Body/Param/Query are always declared, even as `{}`; `TransportAxiosRequest` turns empty ones into optional `undefined` fields so callers don't have to pass them.
+- Body/Param/Query are always declared. An empty one is `Record<never, never>`, not `{}`, which `@typescript-eslint/no-empty-object-type` reports. `TransportAxiosRequest` turns empty ones into optional `undefined` fields so callers don't have to pass them.
+- The `Return` type is a `Promise`, so pass `Awaited<…Return>` to the axios method. Without `Awaited`, `data` is typed as a `Promise`.
 - Path params interpolate into the URL string (`` `/${param.id}` ``); query goes in `{ params: query }`.
 - Return types should match the OpenAPI schema in `base/schemas/<api>.types.ts`; reference `components['schemas']['X']` from there when available rather than retyping.
 
@@ -555,7 +564,7 @@ Rules:
 - Category `index.ts` files (`buttons/index.ts`, `typography/index.tsx`, `modals/index.ts`) export the widely-used members as named exports so screens can `import { PrimaryButton } from '@components/buttons'`. Less common ones are imported by full path.
 - Flatlists receive data and callbacks via props; they never read stores. RenderItems receive one item plus callbacks; they may add haptics or local memoization but no store access.
 - Modals are built with `@shaquillehinds/react-native-bottom-sheet`, following its `rules/AGENT_RULES.md`. When you touch a modal that isn't, replace it.
-- Modals that are global (shown from many screens) are mounted once in the relevant `_layout.tsx` and toggled via a store flag (`showXOptionsModal` / `setShowXOptionsModal`). Modals local to one screen are mounted in that screen and toggled via controller state (`show` / `setShow`).
+- Modals that are global (shown from many screens) are mounted once in the relevant `_layout.tsx` and toggled via a store flag (`showXOptionsModal` / `setShowXOptionsModal`). Modals local to one screen are mounted in that screen and toggled via controller state (`show` / `setShow`). Move them into a controller isolate (`render-isolate.rules.md` §3b) when the screen is expensive to re-render, such as one with long lists, or has several modals. Either way, form fields and other state used inside the modal live in the modal's `*Content` component, never in the screen.
 - Typography and button components are thin wrappers over the essentials package (`BaseText`, `BaseButton`) that inject theme colors. Add new variants there rather than styling raw primitives in screens.
 - Icons use `SvgIcon` from `@shaquillehinds/react-native-svg-icons`, following its `rules/AGENT_RULES.md`. When you touch an SVG icon that doesn't, replace it. Only artwork the package doesn't have gets a component in `svgs/`; it accepts `{ size?: number; color?: string }`, applies `normalize(size || 24)`, and lives in the sub-folder matching its style.
 - Components import from `@store/state/<domain>/<domain>.model` for entity types, never from `store/local`.

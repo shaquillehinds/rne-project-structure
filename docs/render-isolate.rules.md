@@ -12,7 +12,7 @@ A component should only re-render because of state **it needs to display**. When
 
 The parent becomes a stable shell. The isolate does the churning.
 
-Before you add `useState`, a store selector, or a `useEffect` to a component, ask: **who actually reads this?** If the answer is "one modal", "a header", "a tracking call", or "nobody in this render tree", it goes in an isolate.
+Before you add `useState`, a store selector, or a `useEffect` to a component, ask: **who actually reads this?** If the answer is "a header", "a tracking call", or "nobody in this render tree", it goes in an isolate. Modals follow the threshold in section 2.
 
 ---
 
@@ -22,7 +22,8 @@ Create a render isolate whenever any of these are true:
 
 - State changes frequently (scroll offset, gesture values, timers, live/streaming data, text input, drag position) and the parent has other children that don't use it.
 - A side effect needs to react to state (analytics, store syncing, navigation listeners, header visibility) but renders **no UI**.
-- Modals, sheets, toasts, or overlays are toggled from many places (list items, menus, buttons) but the parent screen never needs to know they're open.
+- A screen has modals or sheets and is expensive to re-render, such as one with long lists, or has several modals. On any other screen, keep `show` / `setShow` in the screen's controller, because the flag only re-renders the screen when the modal opens or closes.
+- Toasts or overlays are toggled from many places (list items, menus, buttons) but the parent screen never needs to know they're open.
 - A store selector or context value would otherwise re-render a large tree when only one leaf needs the value.
 - You find yourself adding `useMemo`/`useCallback`/`React.memo` in bulk to stop a parent from thrashing. That is a signal the state is in the wrong place, not a signal to memoize harder.
 
@@ -105,7 +106,7 @@ modalRef.current?.setShowEditModal(true);
 <TestsListModalController ref={modalRef} mutate={mutate} showToast={showToast} />
 ```
 
-Use for: modals/sheets, overlays, any UI that is *commanded* from elsewhere rather than *derived* from parent state. Pass the ref down to whatever needs to trigger it (menu views, list items).
+Use for: modals/sheets that meet the threshold in section 2, overlays, any UI that is *commanded* from elsewhere rather than *derived* from parent state. Pass the ref down to whatever needs to trigger it (menu views, list items).
 
 Rules for controllers:
 - The handle exposes **state setters and actions**, not state values. If a caller needs to read, expose a getter (`getTest: () => test`) or use 3c.
@@ -184,7 +185,7 @@ Combine freely: a controller isolate can also emit observables; a side-effect is
 
 - **Location:** `components/renderIsolates/`. Controllers in `components/renderIsolates/controllers/`.
 - **Filename:** `<Name>.renderIsolate.tsx`.
-- **Export:** `export default function <Name>RenderIsolate` for 3a; `export default function <Name>Controller` for 3b.
+- **Export:** `export default function <Name>RenderIsolate` for 3a; `export default function <Name>Controller` for 3b. A 3b controller is a component you render in JSX, so it keeps its PascalCase name. It isn't the `use<Name>Controller` hook that a screen or component calls.
 - **Controller types:** export `<Name>ControllerControl` (the handle shape) and `<Name>ControllerRef` (`React.RefObject<null | Control>`).
 - **Mount point:** at the end of the parent's fragment, after the visible UI. Side-effect isolates can go anywhere; keep them together and visible so readers know they exist.
 - **Props in, commands out.** Isolates receive stable props (callbacks, theme, IDs). They never receive `setState` from a parent for the purpose of pushing parent re-renders — use 3c for that.
@@ -194,12 +195,18 @@ Combine freely: a controller isolate can also emit observables; a side-effect is
 ## 6. Anti-patterns (reject in review)
 
 ```tsx
-// ❌ Modal state living in the screen
-const [showEditModal, setShowEditModal] = useState(false);
+// ❌ A modal's form state living in the screen
 const [editTitle, setEditTitle] = useState('');
 // ...entire screen re-renders on every keystroke in the modal
 ```
-→ Move modal state and modal JSX into a controller isolate; drive it via ref.
+→ Move it into the modal's `*Content` component, or into a controller isolate if other UI needs it.
+
+```tsx
+// ❌ Modal flags in a screen with long lists or several modals
+const [showEditModal, setShowEditModal] = useState(false);
+const [showShareModal, setShowShareModal] = useState(false);
+```
+→ Move the flags and the modal JSX into a controller isolate; drive it via ref. One modal on a light screen can keep `show` / `setShow` in the screen's controller.
 
 ```tsx
 // ❌ Analytics/store effects in the screen body
@@ -238,7 +245,7 @@ scrollY: true
 1. List every `useState`, store selector, context read, and `useEffect` in the component.
 2. For each, name the JSX that actually depends on it.
 3. Anything that renders nothing → side-effect isolate.
-4. Anything that only feeds a modal/overlay → controller isolate.
+4. Anything used only inside a modal → the modal's `*Content` component. Its open flag → controller isolate if the screen is expensive to re-render or has several modals, otherwise the screen's controller.
 5. Anything hot that only a few descendants read → observable isolate with predicates.
 6. Anything a child produces that the parent must react to → observable isolate, child as owner.
 7. What remains in the component should be state that the component's own visible output depends on.
