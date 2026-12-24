@@ -12,7 +12,7 @@ If `@shaquillehinds/react-native-essentials` is installed, also read its bundled
 2. **`app/` and `screens/` mirror each other one-to-one.** Every route in `app/` has a matching folder at the same path in `screens/`.
 3. **Every screen is a folder, never a bare file.** A screen folder contains at minimum `index.ts` and `<Name>.screen.tsx`.
 4. **Logic lives in controllers, not in screen or component render bodies.** A `.screen.tsx` file is JSX plus a single `use<Name>Controller()` call.
-5. **Zustand stores live in `store/state/<domain>/` and are split into `index.ts`, `<domain>.state.ts`, `<domain>.model.ts`, `<domain>.default.ts`.**
+5. **Zustand stores live in `store/state/<domain>/` and are split into `index.ts`, `<domain>.state.ts`, `<domain>.model.ts`, and `<domain>.default.ts` when the store has a "current" entity (§3.1).**
 6. **Persistence lives in `store/local/` and uses `createStorageAccessors` / `createStorageAccessorsDynamic` from `@shaquillehinds/react-native-essentials`.** Never import `@react-native-async-storage/async-storage` or `react-native-mmkv` directly.
 7. **HTTP lives in `transports/` as class-based clients extending `HttpClient`, one class per API resource, one file per HTTP method.** Transports are only called from store actions or multiStateFunctions.
 8. **Components are grouped by kind (`buttons/`, `modals/`, `flatlists/`, …) with a `<Name>.<kind>.tsx` suffix.**
@@ -52,7 +52,7 @@ Path aliases are defined in `tsconfig.json` (`@store/*` → `./store/*`, etc.). 
 `app/` is owned by expo-router. It holds:
 
 - **Route files** — one per screen, containing only a default export that renders the matching screen component.
-- **`_layout.tsx` files** — navigator declarations (`Stack`, `Tabs`) plus any layout-level chrome that wraps a whole route group (global modals for that group, lock overlays, loading overlays, auth gating).
+- **`_layout.tsx` files** — navigator declarations (`Stack`, `Tabs`) plus any layout-level chrome that wraps a whole route group (global modals for that group, lock overlays, loading overlays, auth gating). From Expo SDK 56, import `Tabs` from `expo-router/js-tabs`; importing it from `expo-router` is deprecated. `Stack` still comes from `expo-router`.
 - **`+not-found.tsx`** — the catch-all. It renders a screen, so it follows the same rules as any other route file and has a matching `screens/+not-found/` folder.
 
 A route file must look like this and nothing more:
@@ -207,7 +207,7 @@ export type EntryCallbacksReturn = ReturnType<typeof useEntryCallbacks>;
 export default function useEntryEffects(state: EntryStateReturn, callbacks: EntryCallbacksReturn) { /* useEffect only */ }
 ```
 
-- Use the split form when a controller passes roughly 80–100 lines or mixes many effects with many handlers.
+- Use the split form when a controller passes roughly 80–100 lines or mixes many effects with many handlers. Below that, keep it in one file.
 - Order is always state → callbacks → effects. Effects may use callbacks; callbacks may use state; state depends on nothing local.
 - Export the `ReturnType` types so downstream files type against the real shape.
 - `state` is a hook argument in `callbacks.tsx` and `effects.tsx`, and `react-hooks/immutability` rejects writing through it. End ref names in `Ref` and destructure before writing: `const { saveTimerRef } = state;`, then `saveTimerRef.current = …`. Set Reanimated shared values with `state.offset.set(y)`, not `state.offset.value = y`.
@@ -240,7 +240,7 @@ store/state/<domain>/
   index.ts             create<DomainState>(...) — the store + default export use<Domain>
   <domain>.state.ts    type DomainState = { …fields, …actions }
   <domain>.model.ts    type DomainModel = { … }  (the data entity)
-  <domain>.default.ts  export const default<Domain>: DomainModel = { … }
+  <domain>.default.ts  export const default<Domain>: DomainModel = { … } (only with a "current" entity)
   actions/             (optional) one file per complex action
     new.<domain>.ts
     mod.<domain>.ts
@@ -263,7 +263,7 @@ store/state/(multiStateFunctions)/
 
 ```ts
 export type JournalState = {
-  journal: JournalModel;                 // the "current" entity
+  journal: JournalModel;                 // the "current" entity (optional, see below)
   showJournalOptionsModal: boolean;      // UI flags owned by this domain
 
   /** Top Level Operations **/
@@ -286,6 +286,8 @@ export type JournalState = {
 - CRUD actions are named `new`, `get`, `mod`, `del` (short, consistent). Add `import`, `default`, and collection getters (`getXs`, `getRecentXs`) as needed.
 - Simple setters are `set<Field>`.
 - Return the entity (or `null`) from mutations so controllers can chain.
+- **The "current" entity is optional.** Keep it when several screens work on one open item without passing its id around; `mod` and `del` must then update both `journal` and `journals`. When screens get the id from the route, read the item from the collection instead (`useJournal(state => state.journals[id])`). Then leave out `journal`, `default()` and `<domain>.default.ts`, and have `get` put the item in `journals`.
+- **Owner ids are for apps with accounts**, where several people's data can be on one device. An app without accounts leaves them out everywhere: the `ownerId` parameters, the model's `owner` field and the `` `${ownerId}-` `` key prefix (`journalStorage.store(journal.id, journal)`). A list that was keyed only by owner, such as `journalIdsStorage`, becomes a plain `createStorageAccessors`. Say so in the app's `CLAUDE.md`. Adding accounts later means moving data that is already saved, so decide before the first release.
 
 **`index.ts`** — the store:
 
@@ -408,7 +410,7 @@ journalIdsStorage.retrieve(ownerId) ?? [];
 Rules:
 
 - One accessor per persisted shape, exported as a named `const` ending in `Storage`. Do not write hand-rolled `store/retrieve/remove` function triplets — the accessor already provides them.
-- Base keys are short kebab-case strings scoped by entity (`'journal'`, `'entry'`, `'recent-entries'`, `'identity-secret'`). Suffixes compose the owning id(s): `` `${ownerId}-${entityId}` ``. Never prefix with `@` or an app name; the shared instance already isolates the namespace.
+- Base keys are short kebab-case strings scoped by entity (`'journal'`, `'entry'`, `'recent-entries'`, `'identity-secret'`). Suffixes compose the owning id(s): `` `${ownerId}-${entityId}` ``, or just the entity id in an app without accounts (§3.1). Never prefix with `@` or an app name; the shared instance already isolates the namespace.
 - Use `Dynamic` whenever there can be many instances of a shape. Use plain when there is exactly one.
 - Do not `JSON.stringify` / `JSON.parse` — the accessor handles serialization. Objects serialize; strings/numbers/booleans store natively.
 - **Dates are stored and typed as ISO strings.** Accessors serialize objects with JSON, so a `Date` comes back as a string while its type still says `Date`. Declare the field as `string`, set it with `new Date().toISOString()`, and build a `Date` only where you format or compare it.
@@ -493,13 +495,8 @@ Method names are `get`, `post`, `put`, `patch`, `del` (not `delete` — reserved
 ```ts
 export async function post(this: IdentityClient, requestProps: CreateIdentityProps) {
   const { query, body } = requestProps;                       // plus param when the URL needs it
-  try {
-    const { data } = await this.instance.post<Awaited<CreateIdentityReturn>>(`/`, body, { params: query });
-    return data;
-  } catch (error) {
-    console.dir({ error, requestProps });
-    throw error;
-  }
+  const { data } = await this.instance.post<Awaited<CreateIdentityReturn>>(`/`, body, { params: query });
+  return data;
 }
 
 type CreateIdentityBody = { name: string; password: string }; // define body
@@ -511,6 +508,8 @@ export type CreateIdentityReturn = Promise<{ name: string; createdAt: string }>;
 ```
 
 - Functions are declared with an explicit `this: <Resource>Client` parameter.
+- Don't catch errors here just to log them. `defaultInterceptors` logs every failure once and rethrows it, so the store action or controller that made the call can handle it. Interceptors you pass to a client replace the default ones, so their `handleError` must also log and rethrow.
+- Never log `requestProps`. Bodies can hold passwords and tokens.
 - Body/Param/Query are always declared. An empty one is `Record<never, never>`, not `{}`, which `@typescript-eslint/no-empty-object-type` reports. `TransportAxiosRequest` turns empty ones into optional `undefined` fields so callers don't have to pass them.
 - The `Return` type is a `Promise`, so pass `Awaited<…Return>` to the axios method. Without `Awaited`, `data` is typed as a `Promise`.
 - Path params interpolate into the URL string (`` `/${param.id}` ``); query goes in `{ params: query }`.
@@ -564,6 +563,7 @@ Rules:
 - Category `index.ts` files (`buttons/index.ts`, `typography/index.tsx`, `modals/index.ts`) export the widely-used members as named exports so screens can `import { PrimaryButton } from '@components/buttons'`. Less common ones are imported by full path.
 - Flatlists receive data and callbacks via props; they never read stores. RenderItems receive one item plus callbacks; they may add haptics or local memoization but no store access.
 - Modals are built with `@shaquillehinds/react-native-bottom-sheet`, following its `rules/AGENT_RULES.md`. When you touch a modal that isn't, replace it.
+- A modal's wrapper and its `*Content` component go in the same `<Name>.modal.tsx`. If the modal needs a controller, `*Content` calls it, because the wrapper runs on every render of the parent.
 - Modals that are global (shown from many screens) are mounted once in the relevant `_layout.tsx` and toggled via a store flag (`showXOptionsModal` / `setShowXOptionsModal`). Modals local to one screen are mounted in that screen and toggled via controller state (`show` / `setShow`). Move them into a controller isolate (`render-isolate.rules.md` §3b) when the screen is expensive to re-render, such as one with long lists, or has several modals. Either way, form fields and other state used inside the modal live in the modal's `*Content` component, never in the screen.
 - Typography and button components are thin wrappers over the essentials package (`BaseText`, `BaseButton`) that inject theme colors. Add new variants there rather than styling raw primitives in screens.
 - Icons use `SvgIcon` from `@shaquillehinds/react-native-svg-icons`, following its `rules/AGENT_RULES.md`. When you touch an SVG icon that doesn't, replace it. Only artwork the package doesn't have gets a component in `svgs/`; it accepts `{ size?: number; color?: string }`, applies `normalize(size || 24)`, and lives in the sub-folder matching its style.
@@ -580,4 +580,4 @@ Rules:
 - **Navigation:** `useRouter()` from expo-router in controllers; `router.push('/segment/[id]')` with real values interpolated. Route params are read with `useLocalSearchParams` in the controller's state.
 - **Side-effect UI** (notifications, confirmations, haptics) is triggered from controllers/callbacks, not from JSX inline handlers.
 - **Encryption / parsing / validation** helpers are pure functions in `utils/` and are called from store actions or controllers.
-- **Never** leave `console.log` debugging in committed code; structured `console.error` / `console.dir` in transport catch blocks is the existing convention and acceptable.
+- **Never** leave `console.log` debugging in committed code; the one log that belongs there is the `console.error` in the transport interceptors' `handleError` (§4). Don't use `console.dir`: it never shows in Metro's terminal or in logcat.

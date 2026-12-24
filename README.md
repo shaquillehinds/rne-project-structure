@@ -61,7 +61,7 @@ npm pkg delete scripts.reset-project
 mkdir app
 ```
 
-`scripts/` only holds the template's `reset-project` script. The app needs an `app/_layout.tsx` and an `app/index.tsx` before it runs again.
+`scripts/` only holds the template's `reset-project` script. The template's `README.md` still describes the code you just deleted, so rewrite it for your app. The app needs an `app/_layout.tsx` and an `app/index.tsx` before it runs again.
 
 ### 2. Copy the rules and transport files
 
